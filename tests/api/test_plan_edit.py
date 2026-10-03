@@ -40,8 +40,7 @@ def configured_settings(monkeypatch):
 
     get_settings.cache_clear()
     monkeypatch.setenv("OPENAI_API_KEY", "test-key")
-    monkeypatch.setenv("PINECONE_API_KEY", "test-key")
-    monkeypatch.setenv("PINECONE_INDEX_NAME", "test-index")
+    monkeypatch.setenv("SUPABASE_DB_URL", "postgresql://test")
     yield
     get_settings.cache_clear()
 
@@ -71,7 +70,7 @@ def test_plan_edit_item_scope_swaps_only_that_item(monkeypatch):
     fake_openai = MagicMock()
     client_instance = FakePartialClient(_swap_draft(), _swap_draft())
     monkeypatch.setattr("app.clients.get_openai_client", lambda: fake_openai)
-    monkeypatch.setattr("app.api.routes.plan.OpenAIPlanClient", lambda c: client_instance)
+    monkeypatch.setattr("app.api.routes.plan.OpenAIPlanClient", lambda c, model=None: client_instance)
 
     payload = {
         **VALID_PROFILE,
@@ -137,7 +136,7 @@ def test_plan_edit_exception_returns_targets_only(monkeypatch):
             raise NotImplementedError
 
     monkeypatch.setattr("app.clients.get_openai_client", lambda: fake_openai)
-    monkeypatch.setattr("app.api.routes.plan.OpenAIPlanClient", lambda c: ExplodingClient())
+    monkeypatch.setattr("app.api.routes.plan.OpenAIPlanClient", lambda c, model=None: ExplodingClient())
 
     payload = {
         **VALID_PROFILE,

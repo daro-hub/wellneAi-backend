@@ -9,7 +9,7 @@ router = APIRouter()
 async def root(settings: Settings = Depends(get_settings)):
     """Health check. Deliberately reports which optional subsystems are
     configured instead of a hardcoded "ok" — the old version reported
-    healthy even when OpenAI/Pinecone env vars were entirely missing,
+    healthy even when OpenAI/Supabase env vars were entirely missing,
     which made the endpoint useless for actually diagnosing a broken
     deploy.
     """

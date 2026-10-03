@@ -1,5 +1,6 @@
 from types import SimpleNamespace
 
+from app.rag import retrieve as retrieve_module
 from app.rag.retrieve import filter_by_threshold, retrieve
 
 
@@ -56,12 +57,13 @@ def test_metadata_is_preserved_on_kept_chunks():
     assert kept[0].metadata["page_start"] == 12
 
 
-def test_retrieve_calls_index_query_and_filters():
-    fake_index = SimpleNamespace(
-        query=lambda vector, top_k, include_metadata, namespace: SimpleNamespace(
-            matches=[match(0.9), match(0.2)]
-        )
+def test_retrieve_calls_query_similar_chunks_and_filters(monkeypatch):
+    monkeypatch.setattr(
+        retrieve_module,
+        "query_similar_chunks",
+        lambda conn, query_vector, namespace, top_k: [match(0.9), match(0.2)],
     )
-    kept = retrieve(fake_index, [0.1, 0.2, 0.3], min_score=0.5)
+    fake_conn = SimpleNamespace()
+    kept = retrieve(fake_conn, [0.1, 0.2, 0.3], min_score=0.5)
     assert len(kept) == 1
     assert kept[0].score == 0.9

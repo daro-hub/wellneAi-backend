@@ -74,7 +74,7 @@ async def ask_v1(request: Request, body: AskV1Request) -> AskV1Response:
 
     try:
         openai_client = clients.get_openai_client()
-        index = clients.get_pinecone_index()
+        conn = clients.get_pg_connection()
 
         query_vector = query_vector_for_text(
             openai_client,
@@ -82,7 +82,7 @@ async def ask_v1(request: Request, body: AskV1Request) -> AskV1Response:
             settings.openai_embedding_model,
             settings.openai_embedding_dimensions,
         )
-        chunks = retrieve(index, query_vector, namespace=settings.pinecone_namespace)
+        chunks = retrieve(conn, query_vector, namespace=settings.rag_namespace)
 
         if not chunks:
             return AskV1Response(

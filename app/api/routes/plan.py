@@ -88,7 +88,7 @@ async def post_plan(request: Request, body: PlanRequest) -> PlanResponse:
             disclaimer=disclaimer,
         )
 
-    missing = settings.missing_required_for_ask()
+    missing = settings.missing_required_for_plan()
     if missing:
         logger.error("plan.not_configured", extra={"missing": missing, "request_id": req_id})
         raise HTTPException(status_code=503, detail=f"Service not configured (request_id={req_id})")
@@ -96,7 +96,7 @@ async def post_plan(request: Request, body: PlanRequest) -> PlanResponse:
     mapped = targets_result_to_response(targets_result, body.locale)
 
     try:
-        llm_client = OpenAIPlanClient(get_openai_client())
+        llm_client = OpenAIPlanClient(get_openai_client(), model=settings.openai_chat_model)
         result = generate_plan(
             llm_client,
             targets_result.targets,
@@ -203,7 +203,7 @@ async def post_plan_edit(request: Request, body: PlanEditRequest) -> PlanRespons
             violations=mapped.violations, disclaimer=disclaimer,
         )
 
-    missing = settings.missing_required_for_ask()
+    missing = settings.missing_required_for_plan()
     if missing:
         logger.error("plan_edit.not_configured", extra={"missing": missing, "request_id": req_id})
         raise HTTPException(status_code=503, detail=f"Service not configured (request_id={req_id})")
@@ -218,7 +218,7 @@ async def post_plan_edit(request: Request, body: PlanEditRequest) -> PlanRespons
     )
 
     try:
-        llm_client = OpenAIPlanClient(get_openai_client())
+        llm_client = OpenAIPlanClient(get_openai_client(), model=settings.openai_chat_model)
         result = regenerate_scope(
             llm_client,
             body.plan,
@@ -308,7 +308,7 @@ async def post_plan_chat(request: Request, body: PlanChatRequest) -> PlanChatRes
             alternatives=None, violations=mapped.violations, disclaimer=disclaimer,
         )
 
-    missing = settings.missing_required_for_ask()
+    missing = settings.missing_required_for_plan()
     if missing:
         logger.error("plan_chat.not_configured", extra={"missing": missing, "request_id": req_id})
         raise HTTPException(status_code=503, detail=f"Service not configured (request_id={req_id})")
@@ -318,7 +318,7 @@ async def post_plan_chat(request: Request, body: PlanChatRequest) -> PlanChatRes
 
     try:
         openai_client = get_openai_client()
-        intent_client = OpenAIIntentClient(openai_client)
+        intent_client = OpenAIIntentClient(openai_client, model=settings.openai_chat_model)
         intent = resolve_intent(intent_client, body.plan, body.message, body.locale)
     except Exception:
         logger.exception("plan_chat.intent_parse_failed", extra={"request_id": req_id})
@@ -362,7 +362,7 @@ async def post_plan_chat(request: Request, body: PlanChatRequest) -> PlanChatRes
         )
 
     try:
-        plan_client = OpenAIPlanClient(openai_client)
+        plan_client = OpenAIPlanClient(openai_client, model=settings.openai_chat_model)
         if intent.operation == ChatOperation.REGENERATE_FULL:
             result = generate_plan(
                 plan_client, targets_result.targets, _food_db(), excluded_tags, body.locale,

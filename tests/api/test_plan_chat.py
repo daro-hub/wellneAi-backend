@@ -41,8 +41,7 @@ def configured_settings(monkeypatch):
 
     get_settings.cache_clear()
     monkeypatch.setenv("OPENAI_API_KEY", "test-key")
-    monkeypatch.setenv("PINECONE_API_KEY", "test-key")
-    monkeypatch.setenv("PINECONE_INDEX_NAME", "test-index")
+    monkeypatch.setenv("SUPABASE_DB_URL", "postgresql://test")
     yield
     get_settings.cache_clear()
 
@@ -84,7 +83,7 @@ def test_chat_clarify_returns_question_without_touching_plan(monkeypatch):
     )
 
     class FakeIntentClient:
-        def __init__(self, c):
+        def __init__(self, c, model=None):
             pass
 
         def parse(self, *a, **k):
@@ -105,7 +104,7 @@ def test_chat_get_alternatives_no_plan_mutation(monkeypatch):
     intent = make_intent(operation=ChatOperation.GET_ALTERNATIVES, target_food_key="petto_di_pollo_cotto")
 
     class FakeIntentClient:
-        def __init__(self, c):
+        def __init__(self, c, model=None):
             pass
 
         def parse(self, *a, **k):
@@ -134,14 +133,14 @@ def test_chat_regenerate_scope_swaps_the_item(monkeypatch):
     )
 
     class FakeIntentClient:
-        def __init__(self, c):
+        def __init__(self, c, model=None):
             pass
 
         def parse(self, *a, **k):
             return intent
 
     class FakePlanClient:
-        def __init__(self, c):
+        def __init__(self, c, model=None):
             pass
 
         def generate_partial(self, *a, **k):
@@ -176,7 +175,7 @@ def test_chat_regenerate_full_structural_request(monkeypatch):
     )
 
     class FakeIntentClient:
-        def __init__(self, c):
+        def __init__(self, c, model=None):
             pass
 
         def parse(self, *a, **k):
@@ -198,7 +197,7 @@ def test_chat_regenerate_full_structural_request(monkeypatch):
     )
 
     class FakePlanClient:
-        def __init__(self, c):
+        def __init__(self, c, model=None):
             pass
 
         def create_plan(self, system_prompt, catalogue, locale):
@@ -228,7 +227,7 @@ def test_chat_intent_parse_exception_returns_graceful_reply(monkeypatch):
     fake_openai = MagicMock()
 
     class ExplodingIntentClient:
-        def __init__(self, c):
+        def __init__(self, c, model=None):
             pass
 
         def parse(self, *a, **k):
@@ -252,3 +251,35 @@ def test_chat_not_configured_returns_503(monkeypatch):
     r = client.post("/v1/plan/chat", json=_payload("qualsiasi"))
     assert r.status_code == 503
     get_settings.cache_clear()
+
+
+def test_chat_uses_configured_chat_model_for_intent_parsing(monkeypatch):
+    """Regression: OpenAIIntentClient used to hardcode its own MODEL
+    constant and ignore settings.openai_chat_model — changing
+    OPENAI_CHAT_MODEL in .env had zero effect on intent parsing here.
+    """
+    monkeypatch.setenv("OPENAI_CHAT_MODEL", "test-model-xyz")
+    from app.config import get_settings
+
+    get_settings.cache_clear()
+
+    fake_openai = MagicMock()
+    intent = make_intent(
+        operation=ChatOperation.CLARIFY, clarification_question="Quale alimento intendi esattamente?"
+    )
+    seen_models = []
+
+    class RecordingIntentClient:
+        def __init__(self, c, model=None):
+            seen_models.append(model)
+
+        def parse(self, *a, **k):
+            return intent
+
+    monkeypatch.setattr("app.clients.get_openai_client", lambda: fake_openai)
+    monkeypatch.setattr("app.api.routes.plan.OpenAIIntentClient", RecordingIntentClient)
+
+    client.post("/v1/plan/chat", json=_payload("cambialo"))
+
+    get_settings.cache_clear()
+    assert seen_models == ["test-model-xyz"]

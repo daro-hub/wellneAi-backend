@@ -1,6 +1,6 @@
 """Prepares chunks for indexing: manifest-checked, page-accurate, content-
 addressed. Kept separate from the actual network calls (embeddings,
-Pinecone upsert) so the assembly logic is testable without either.
+Postgres upsert) so the assembly logic is testable without either.
 """
 
 from __future__ import annotations

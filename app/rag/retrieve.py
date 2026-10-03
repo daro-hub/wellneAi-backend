@@ -5,10 +5,10 @@ what makes "I don't know" reachable at all.
 
 RETRIEVAL_MIN_SCORE in app.domain.references is a placeholder until
 scripts/tune_threshold.py has run against this corpus with a real labeled
-eval set (needs OPENAI_API_KEY + a populated Pinecone index — not
-available yet in this environment). Treat the current value as
-provisional; the mechanism below is what matters and is fully tested with
-synthetic scores.
+eval set (needs OPENAI_API_KEY + a populated vector store — not available
+yet in this environment). Treat the current value as provisional; the
+mechanism below is what matters and is fully tested with synthetic
+scores.
 """
 
 from __future__ import annotations
@@ -16,6 +16,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from app.domain import references as ref
+from app.rag.pg_store import query_similar_chunks
 
 
 @dataclass(frozen=True)
@@ -30,11 +31,12 @@ def filter_by_threshold(
     min_score: float = ref.RETRIEVAL_MIN_SCORE,
     keep_above_threshold: int = ref.RETRIEVAL_KEEP_ABOVE_THRESHOLD,
 ) -> list[RetrievedChunk]:
-    """matches: objects with `.score` and `.metadata` (Pinecone's own
-    QueryMatch shape, or any stand-in with those two attributes -- kept
-    duck-typed so tests don't need to construct a real Pinecone object).
-    Assumes matches arrive sorted by score descending (Pinecone's
-    contract); does not re-sort.
+    """matches: objects with `.score` and `.metadata` (kept duck-typed so
+    tests don't need a real database connection -- app.rag.pg_store
+    produces this same shape from Postgres rows).
+    Assumes matches arrive sorted by score descending (the `ORDER BY
+    embedding <=> ...` contract in app.rag.pg_store.query_similar_chunks);
+    does not re-sort.
     """
     kept: list[RetrievedChunk] = []
     for match in matches:
@@ -56,14 +58,12 @@ def query_vector_for_text(openai_client, text: str, model: str, dimensions: int)
 
 
 def retrieve(
-    index,
+    conn,
     query_vector: list[float],
     namespace: str = "",
     top_k: int = ref.RETRIEVAL_TOP_K,
     min_score: float = ref.RETRIEVAL_MIN_SCORE,
     keep_above_threshold: int = ref.RETRIEVAL_KEEP_ABOVE_THRESHOLD,
 ) -> list[RetrievedChunk]:
-    results = index.query(
-        vector=query_vector, top_k=top_k, include_metadata=True, namespace=namespace
-    )
-    return filter_by_threshold(results.matches, min_score, keep_above_threshold)
+    matches = query_similar_chunks(conn, query_vector, namespace=namespace, top_k=top_k)
+    return filter_by_threshold(matches, min_score, keep_above_threshold)

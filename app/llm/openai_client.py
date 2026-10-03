@@ -14,6 +14,10 @@ import json
 
 from app.llm.schemas import MealPlanDraft, PartialPlanDraft
 
+# Fallback only: every real call site passes model=settings.openai_chat_model
+# explicitly (app/config.py) so OPENAI_CHAT_MODEL actually controls it. This
+# constant used to be the ONLY thing setting the model -- changing the env
+# var had zero effect because nothing read it here.
 MODEL = "gpt-4o-mini"
 TEMPERATURE = 0.2
 

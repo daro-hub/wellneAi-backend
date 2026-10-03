@@ -15,8 +15,7 @@ def configured_settings(monkeypatch):
 
     get_settings.cache_clear()
     monkeypatch.setenv("OPENAI_API_KEY", "test-key")
-    monkeypatch.setenv("PINECONE_API_KEY", "test-key")
-    monkeypatch.setenv("PINECONE_INDEX_NAME", "test-index")
+    monkeypatch.setenv("SUPABASE_DB_URL", "postgresql://test")
     yield
     get_settings.cache_clear()
 
@@ -32,10 +31,18 @@ def _mock_openai(answer="Il fabbisogno proteico è descritto in [1].", score=0.9
     return mock
 
 
-def _mock_pinecone_index(matches):
-    index = MagicMock()
-    index.query.return_value = SimpleNamespace(matches=matches)
-    return index
+def _mock_pg_matches(monkeypatch, matches):
+    """Patches app.rag.retrieve.query_similar_chunks (the only call that
+    actually touches Postgres) so these tests never need a real connection.
+    clients.get_pg_connection is also patched since the route calls it
+    unconditionally -- the returned MagicMock is never used once
+    query_similar_chunks itself is faked.
+    """
+    from app import clients
+    from app.rag import retrieve as retrieve_module
+
+    monkeypatch.setattr(clients, "get_pg_connection", lambda: MagicMock())
+    monkeypatch.setattr(retrieve_module, "query_similar_chunks", lambda *a, **k: matches)
 
 
 def _match(score, text="Il fabbisogno proteico giornaliero è di circa 0.9g/kg.", **extra):
@@ -48,7 +55,7 @@ def test_ask_v1_grounded_answer_with_citations(monkeypatch):
     from app import clients
 
     monkeypatch.setattr(clients, "get_openai_client", lambda: _mock_openai())
-    monkeypatch.setattr(clients, "get_pinecone_index", lambda: _mock_pinecone_index([_match(0.85)]))
+    _mock_pg_matches(monkeypatch, [_match(0.85)])
 
     r = client.post("/v1/ask", json={"question": "Quante proteine devo mangiare?", "locale": "it"})
     assert r.status_code == 200
@@ -71,7 +78,7 @@ def test_ask_v1_below_threshold_never_calls_llm(monkeypatch):
         return m
 
     monkeypatch.setattr(clients, "get_openai_client", spy_openai)
-    monkeypatch.setattr(clients, "get_pinecone_index", lambda: _mock_pinecone_index([_match(0.1)]))
+    _mock_pg_matches(monkeypatch, [_match(0.1)])
 
     r = client.post("/v1/ask", json={"question": "Chi ha vinto il mondiale 2006?", "locale": "it"})
     assert r.status_code == 200
@@ -85,7 +92,7 @@ def test_ask_v1_below_threshold_returns_localized_not_in_sources(monkeypatch):
     from app import clients
 
     monkeypatch.setattr(clients, "get_openai_client", lambda: _mock_openai())
-    monkeypatch.setattr(clients, "get_pinecone_index", lambda: _mock_pinecone_index([_match(0.1)]))
+    _mock_pg_matches(monkeypatch, [_match(0.1)])
 
     r = client.post("/v1/ask", json={"question": "random", "locale": "en"})
     body = r.json()
@@ -96,7 +103,7 @@ def test_ask_v1_no_matches_at_all_returns_not_in_sources(monkeypatch):
     from app import clients
 
     monkeypatch.setattr(clients, "get_openai_client", lambda: _mock_openai())
-    monkeypatch.setattr(clients, "get_pinecone_index", lambda: _mock_pinecone_index([]))
+    _mock_pg_matches(monkeypatch, [])
 
     r = client.post("/v1/ask", json={"question": "qualsiasi cosa", "locale": "it"})
     body = r.json()
@@ -109,7 +116,7 @@ def test_ask_v1_strips_out_of_range_citation_markers(monkeypatch):
     monkeypatch.setattr(
         clients, "get_openai_client", lambda: _mock_openai(answer="Vedi [1] e anche [7].")
     )
-    monkeypatch.setattr(clients, "get_pinecone_index", lambda: _mock_pinecone_index([_match(0.85)]))
+    _mock_pg_matches(monkeypatch, [_match(0.85)])
 
     r = client.post("/v1/ask", json={"question": "domanda", "locale": "it"})
     body = r.json()
@@ -136,7 +143,7 @@ def test_ask_v1_empty_model_response_returns_502(monkeypatch):
     from app import clients
 
     monkeypatch.setattr(clients, "get_openai_client", lambda: _mock_openai(answer=None))
-    monkeypatch.setattr(clients, "get_pinecone_index", lambda: _mock_pinecone_index([_match(0.85)]))
+    _mock_pg_matches(monkeypatch, [_match(0.85)])
 
     r = client.post("/v1/ask", json={"question": "domanda", "locale": "it"})
     assert r.status_code == 502

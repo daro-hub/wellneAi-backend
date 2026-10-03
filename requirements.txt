@@ -2,21 +2,34 @@
 # meaning a routine Render rebuild could pull in any future breaking
 # release — e.g. pinecone alone had 3 major API rewrites in that range).
 # Verified compatible with the code in this repo as of 2026-09-30: see
-# tests/api/test_ask.py and tests/domain/ for the coverage, plus the live
-# signature check that motivated these exact versions.
+# tests/api/test_ask_v1.py and tests/domain/ for the coverage, plus the
+# live signature check that motivated these exact versions.
 #
-# `langchain` (bare) and `cryptography` were never imported anywhere in
-# this codebase and have been removed. `requests` was missing despite
-# tests/test_api_smoke.py depending on it — added to requirements-dev.txt.
+# `langchain` (bare) was never imported anywhere in this codebase and has
+# been removed. `requests` was missing despite tests/test_api_smoke.py
+# depending on it — added to requirements-dev.txt.
+#
+# `cryptography` WAS removed here on the same "never imported directly"
+# reasoning, but that only holds for plain PDFs. The real CREA 2018 PDF
+# (data/corpus/, gitignored) turned out to be AES-encrypted — pypdf needs
+# `cryptography` to even open it (DependencyError, not an import of our
+# own), discovered only once ingestion was actually tried against a real
+# downloaded file instead of a synthetic one. Re-added.
 fastapi==0.142.2
 pydantic==2.13.5
 pydantic-settings==2.15.0
 uvicorn[standard]==0.54.0
 gunicorn==26.2.0
 openai==3.22.1
-pinecone==10.0.0
+# Replaced Pinecone with Supabase/pgvector (2026-10-03): at this corpus
+# size (one document, ~1100 chunks) a dedicated vector DB was overkill,
+# and Supabase was already the planned store for Phase 4 auth/persistence
+# -- one Postgres instance instead of two separate services.
+psycopg[binary]==3.3.6
+pgvector==0.5.0
 python-dotenv==1.2.3
 langchain-text-splitters==1.1.2
 langchain-community==0.4.2
 pypdf==6.19.0
 PyYAML==6.0.3
+cryptography==50.0.2

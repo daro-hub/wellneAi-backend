@@ -19,14 +19,15 @@ Two things live here, and it matters which one you're looking at:
    deltas. If it still doesn't land, the response falls back to
    `plan_status: "targets_only"` — never a 500, never a silently-wrong plan.
 3. **A retrieval-honest Q&A endpoint** (`app/rag/`, `POST /v1/ask`) —
-   Pinecone semantic search with an actual similarity threshold: below it,
-   the LLM isn't called at all and a deterministic "not in my sources"
-   message is returned instead. Chunks carry page-accurate citations
-   (`app/rag/paging.py` resolves a chunk's character offsets back to the
-   PDF page it came from) and content-addressed ids (re-ingesting
-   unchanged text is a no-op instead of overwriting a positional slot).
-   The legacy `POST /ask` (no threshold, no citations, `top_k=3` always
-   trusted) still exists unmodified until the frontend switches over.
+   Supabase/pgvector semantic search with an actual similarity threshold:
+   below it, the LLM isn't called at all and a deterministic "not in my
+   sources" message is returned instead. Chunks carry page-accurate
+   citations (`app/rag/paging.py` resolves a chunk's character offsets
+   back to the PDF page it came from) and content-addressed ids
+   (re-ingesting unchanged text is a no-op instead of overwriting a
+   positional slot). The legacy `POST /ask` (no threshold, no citations,
+   `top_k=3` always trusted) was deleted 2026-10-03 once the frontend
+   switched to `/v1/ask`.
 
 **Live API:** https://longevity-backend-07su.onrender.com (free tier — the
 first request after ~15 minutes of inactivity can take up to 25-30s while
@@ -47,20 +48,20 @@ the instance wakes up)
   instant deterministic refusal), page-accurate citations, content-
   addressed vector ids. **Not yet tuned against a real labeled eval
   set** (`scripts/tune_threshold.py` doesn't exist yet, and the corpus
-  hasn't been ingested into Pinecone yet either — `RETRIEVAL_MIN_SCORE`
+  hasn't been ingested into Supabase yet either — `RETRIEVAL_MIN_SCORE`
   in `app/domain/references.py` is a documented placeholder). The corpus
   itself is one document so far: CREA's 2018 Italian dietary guidelines
   (`data/manifest.yaml`).
-- ⚠️ `POST /ask` — kept unmodified (`top_k=3`, no threshold, no
-  citations) until the frontend moves to `/v1/ask`. Will be deleted then.
 - ❌ No auth, no per-user persistence yet.
 
 ## Requirements
 
 - Python 3.11+
 - OpenAI account with an API key
-- Pinecone account with a configured index (only needed for `/ask`;
-  `/v1/targets` and `/v1/references` have zero external dependencies)
+- Supabase project with the `vector` extension enabled (only needed for
+  `/v1/ask`; `/v1/targets`, `/v1/references`, and `/v1/plan` have zero
+  dependency on it). Run `supabase/migrations/0001_rag_chunks.sql` once
+  per project before ingesting anything.
 
 ## Local setup
 
@@ -70,7 +71,7 @@ cd longevity-backend
 python -m venv .venv
 source .venv/bin/activate   # Windows: .venv\Scripts\activate
 pip install -r requirements-dev.txt   # includes requirements.txt + test/lint tools
-cp .env.example .env         # fill in OPENAI_API_KEY / PINECONE_* if you need /ask
+cp .env.example .env         # fill in OPENAI_API_KEY / SUPABASE_DB_URL if you need /v1/ask
 uvicorn main:app --reload
 ```
 
@@ -85,8 +86,8 @@ pytest tests                                                 # everything (engin
 ruff check app tests scripts
 ```
 
-No test hits a real OpenAI or Pinecone API — `tests/api/test_ask.py`,
-`tests/api/test_ask_v1.py`, and `tests/llm/test_planner.py` all mock both.
+No test hits a real OpenAI API or a real Postgres connection —
+`tests/api/test_ask_v1.py` and `tests/llm/test_planner.py` mock both.
 There is no `RUN_LIVE_LLM` integration test yet.
 
 ## Using `/v1/ask`
@@ -128,7 +129,7 @@ by scaling/nudging or one LLM repair round-trip), or `"targets_only"`
 without a matching meal plan).
 
 Costs at most 2 LLM calls per request (one generation, at most one
-repair). Requires `OPENAI_API_KEY`; Pinecone is not used by this route.
+repair). Requires `OPENAI_API_KEY`; the vector store is not used by this route.
 
 ## Editing an existing plan: `/v1/plan/alternatives`, `/v1/plan/edit`, `/v1/plan/chat`
 
@@ -209,20 +210,6 @@ diabetes, dialysis, eating disorders, active cancer treatment, and a few
 others). See `app/domain/guardrails.py` for the exact rules and
 `app/domain/references.py` for the citation behind every number.
 
-## Using `/ask`
-
-```bash
-curl -X POST "http://localhost:8000/ask" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "question": "What is the recommended daily protein intake for an adult?",
-    "user_data": { "age": 30, "weight": 75, "height": 175 }
-  }'
-```
-
-`user_data` is optional. See the "Current state" section above for what
-this endpoint does *not* yet guarantee.
-
 ## Ingesting the corpus
 
 ```bash
@@ -246,8 +233,8 @@ partially-failed run exits non-zero instead of printing a false "success".
 
 Configuration lives in `render.yaml` (previously this existed only as prose
 in this README, which meant the running config was unversioned). Secrets
-(`OPENAI_API_KEY`, `PINECONE_API_KEY`, `PINECONE_INDEX_NAME`) are set in the
-Render dashboard's Environment tab, not in the file.
+(`OPENAI_API_KEY`, `SUPABASE_DB_URL`) are set in the Render dashboard's
+Environment tab, not in the file.
 
 ## Code structure
 
@@ -259,7 +246,7 @@ app/
   main.py                FastAPI app factory, CORS, router registration.
   config.py               Settings (pydantic-settings), no import-time crash
                           on missing env vars.
-  clients.py              Lazily-constructed OpenAI/Pinecone clients.
+  clients.py              Lazily-constructed OpenAI/Postgres (Supabase) clients.
   logging_config.py       Structured logging setup.
   domain/                 The deterministic engine. Pure, no I/O. Start here:
                           engine.py::compute_targets() is the one public entrypoint.
@@ -294,14 +281,15 @@ app/
     ids.py                  Content-addressed vector ids.
     ingest.py               Pure chunk assembly (manifest + pages ->
                           citable, content-addressed chunks). No network.
-    retrieve.py             Query-side: embed, query Pinecone, keep only
+    pg_store.py              Postgres (pgvector) DML: query/upsert/delete
+                          by namespace. Schema in supabase/migrations/.
+    retrieve.py             Query-side: embed, query pg_store, keep only
                           matches above RETRIEVAL_MIN_SCORE.
     citations.py            Numbered context blocks <-> structured
                           citations array; strips out-of-range [n] markers.
   api/
     routes/               health, targets, plan (+ /v1/plan/alternatives,
-                          /v1/plan/edit, /v1/plan/chat), ask_v1, references,
-                          ask (legacy)
+                          /v1/plan/edit, /v1/plan/chat), ask_v1, references
     schemas.py            pydantic request/response models
     mappers.py            domain dataclasses <-> API schemas
     deps.py               request-scoped deps (auth is a stub — see below)
@@ -312,28 +300,29 @@ data/
   manifest.yaml           Corpus documents this repo can cite. Tracked in
                           git; the PDFs themselves (data/corpus/) are not.
 scripts/
-  index_docs.py           Pinecone ingestion CLI — thin wrapper around
-                          app/rag/ingest.py.
+  index_docs.py           Supabase/pgvector ingestion CLI — thin wrapper
+                          around app/rag/ingest.py.
   generate_food_db.py      Regenerates data/foods/foods.it.json.
 tests/
   domain/                 100% coverage, includes golden-vector snapshots
   llm/                    validator + planner, fully mocked (no network)
   rag/                    paging/manifest/ingest/retrieve/citations, all
                           pure logic, no network, no real PDF required
-  api/                    FastAPI TestClient, OpenAI/Pinecone mocked
+  api/                    FastAPI TestClient, OpenAI/Postgres mocked
 ```
+
+`supabase/migrations/0001_rag_chunks.sql` — schema for the `rag_chunks`
+table (`vector(1024)`, HNSW index on cosine distance). Run once per
+Supabase project before the first ingestion.
 
 ## Known gaps (tracked, not hidden)
 
-- **No auth yet.** `/ask` is fully public; anyone who finds the URL spends
-  your OpenAI/Pinecone quota. `app/api/deps.py::current_user_stub` is a
-  placeholder for Supabase JWT verification, not a security boundary.
-- **`/ask` retrieval has no relevance threshold.** It always returns the
-  3 nearest vectors, relevant or not. (`/v1/ask` fixes this; `/ask` is
-  kept unmodified until the frontend switches over, then deleted.)
+- **No auth yet.** `/v1/ask` is fully public; anyone who finds the URL
+  spends your OpenAI/Supabase quota. `app/api/deps.py::current_user_stub`
+  is a placeholder for Supabase JWT verification, not a security boundary.
 - **`RETRIEVAL_MIN_SCORE` is an unvalidated placeholder.** No corpus has
-  been ingested into Pinecone yet (blocked on `OPENAI_API_KEY` /
-  `PINECONE_API_KEY` being filled in) and `scripts/tune_threshold.py`
+  been ingested into Supabase yet (blocked on `OPENAI_API_KEY` /
+  `SUPABASE_DB_URL` being filled in) and `scripts/tune_threshold.py`
   (empirical threshold tuning against a labeled query set) doesn't exist
   yet either. Don't trust the current threshold value as tuned.
 - **The corpus is one document.** CREA's 2018 Italian dietary guidelines.
@@ -350,12 +339,15 @@ tests/
 
 ## Troubleshooting
 
-**"Service not configured" (503) from `/ask`** — `OPENAI_API_KEY` /
-`PINECONE_API_KEY` / `PINECONE_INDEX_NAME` aren't set. Check `.env` locally
-or the Render dashboard in production. `GET /` reports exactly which ones
-are missing.
+**"Service not configured" (503) from `/v1/ask`** — `OPENAI_API_KEY` /
+`SUPABASE_DB_URL` aren't set. Check `.env` locally or the Render dashboard
+in production. `GET /` reports exactly which ones are missing.
 
-**"No relevant document found" (404) from `/ask`** — the Pinecone index is
-empty, or its vector dimension doesn't match `OPENAI_EMBEDDING_DIMENSIONS`
-(1024 here — the code deliberately truncates `text-embedding-3-small`,
-which is natively 1536-dimensional, to match the existing index).
+**`/v1/ask` always returns "not in my sources"** — the `rag_chunks` table
+is empty for that namespace (nothing ingested yet via
+`scripts/index_docs.py`), or the embedding dimension doesn't match the
+`vector(1024)` column declared in `supabase/migrations/0001_rag_chunks.sql`
+(the code deliberately truncates `text-embedding-3-small`, which is
+natively 1536-dimensional, to 1024 via `OPENAI_EMBEDDING_DIMENSIONS` —
+inserting a different dimension raises a clear Postgres error on ingest,
+not a silent truncation).

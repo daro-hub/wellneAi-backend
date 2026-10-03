@@ -24,10 +24,13 @@ class Settings(BaseSettings):
     openai_embedding_model: str = "text-embedding-3-small"
     openai_embedding_dimensions: int = 1024
 
-    # Pinecone
-    pinecone_api_key: str | None = None
-    pinecone_index_name: str | None = None
-    pinecone_namespace: str = ""
+    # RAG vector store — Supabase/pgvector (replaced Pinecone 2026-10-03;
+    # see supabase/migrations/0001_rag_chunks.sql). This is a direct
+    # Postgres connection string ("Connection string" on the Supabase
+    # dashboard's Settings > Database page), not the REST API URL below.
+    supabase_db_url: str | None = None
+    # Scopes a corpus version the same way Pinecone's namespace did.
+    rag_namespace: str = ""
 
     # CORS — comma-separated origins. Defaults to the known frontend origins
     # so nothing breaks before this is configured, but production should
@@ -56,10 +59,22 @@ class Settings(BaseSettings):
         missing = []
         if not self.openai_api_key:
             missing.append("OPENAI_API_KEY")
-        if not self.pinecone_api_key:
-            missing.append("PINECONE_API_KEY")
-        if not self.pinecone_index_name:
-            missing.append("PINECONE_INDEX_NAME")
+        if not self.supabase_db_url:
+            missing.append("SUPABASE_DB_URL")
+        return missing
+
+    def missing_required_for_plan(self) -> list[str]:
+        """/v1/plan, /v1/plan/edit, /v1/plan/chat need OpenAI only -- the
+        README is explicit about this (the vector store isn't used by
+        this route). All three routes used missing_required_for_ask()
+        instead, which also demands the vector-store settings -- so
+        /v1/plan was unusable with only an OpenAI key configured, directly
+        contradicting the README. Found by actually calling /v1/plan with
+        a real key and no vector-store creds, not by reading the code.
+        """
+        missing = []
+        if not self.openai_api_key:
+            missing.append("OPENAI_API_KEY")
         return missing
 
 
