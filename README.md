@@ -1,5 +1,17 @@
 # Longevity Backend
 
+> ⚠️ **Deprecated (2026-10-06).** This service has been retired — the
+> Render deployment is suspended and no longer serving traffic. All the
+> logic here (deterministic engine, constrained meal-plan pipeline, RAG
+> retrieval, scoped editing, intent parsing) was ported to JavaScript and
+> consolidated into the [`longevity`](https://github.com/daro-hub/longevity)
+> repo itself, as Next.js API routes (`app/api/*`) calling straight into
+> `lib/domain/`, `lib/llm/`, `lib/rag/` — no separate backend service, no
+> HTTP hop. The vector store also moved from Pinecone to Supabase/pgvector
+> in the process. This repo is kept only as a historical record of that
+> implementation; **do not deploy it, and make changes in `longevity`
+> instead.**
+
 FastAPI backend for [Longevity](https://github.com/daro-hub/longevity), an AI nutrition assistant.
 
 Two things live here, and it matters which one you're looking at:
